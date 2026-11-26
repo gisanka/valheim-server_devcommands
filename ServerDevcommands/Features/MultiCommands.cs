@@ -8,9 +8,11 @@ public class MultiCommands(Terminal terminal, string[] commands)
 {
   public static string[] Split(string text) => Settings.MultiCommand ? text.Split(';').Select(s => s.Trim()).ToArray() : [text];
   private static readonly List<MultiCommands> Groups = [];
-  public static void Handle(Terminal terminal, string[] commands)
+  public static void Handle(Terminal terminal, string[] commands) => Handle(terminal, commands, null, null);
+
+  internal static void Handle(Terminal terminal, string[] commands, Action<string>? executeCommand, Action<Exception>? reportError)
   {
-    MultiCommands cmd = new(terminal, commands);
+    MultiCommands cmd = new(terminal, commands) { ExecuteCommand = executeCommand, ReportError = reportError };
     cmd.Run(0);
     if (cmd.IsDone()) return;
     Groups.Add(cmd);
@@ -32,6 +34,8 @@ public class MultiCommands(Terminal terminal, string[] commands)
   private readonly Queue<string> Commands = new(commands);
   private readonly Terminal Terminal = terminal;
   private float WaitTimer = 0f;
+  private Action<string>? ExecuteCommand;
+  private Action<Exception>? ReportError;
 
   public bool IsDone() => Commands.Count() == 0;
 
@@ -49,11 +53,22 @@ public class MultiCommands(Terminal terminal, string[] commands)
       {
         var args = command.Split(' ');
         if (args.Length < 2) continue;
-        WaitTimer = float.Parse(args[1]) / 1000f;
+        try
+        {
+          WaitTimer = float.Parse(args[1]) / 1000f;
+        }
+        catch (Exception e) when (ReportError != null)
+        {
+          ReportError(new InvalidOperationException($"Invalid wait command '{command}'.", e));
+          continue;
+        }
         // Might need some tweaks to take in account frame time.
         break;
       }
-      Terminal.TryRunCommand(command);
+      if (ExecuteCommand != null)
+        ExecuteCommand(command);
+      else
+        Terminal.TryRunCommand(command);
     }
   }
 
