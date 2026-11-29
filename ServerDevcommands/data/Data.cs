@@ -28,10 +28,10 @@ public class Yaml
   public static void SetupWatcher(string path, string pattern, Action action)
   {
     FileSystemWatcher watcher = new(path, pattern);
-    watcher.Created += (s, e) => action();
-    watcher.Changed += (s, e) => action();
-    watcher.Renamed += (s, e) => action();
-    watcher.Deleted += (s, e) => action();
+    watcher.Created += (s, e) => SdcReloadTrace.RunEvent(s, e, action);
+    watcher.Changed += (s, e) => SdcReloadTrace.RunEvent(s, e, action);
+    watcher.Renamed += (s, e) => SdcReloadTrace.RunEvent(s, e, action);
+    watcher.Deleted += (s, e) => SdcReloadTrace.RunEvent(s, e, action);
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = SdcReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, SdcReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
@@ -98,12 +98,15 @@ public class Yaml
       var start = Stopwatch.GetTimestamp();
       Dictionary<string, T> data;
       var completed = false;
+      var detail = "";
       try
       {
-        data = Deserialize<Dictionary<string, T>>(File.ReadAllText(path), Path.GetFileName(path));
+        var raw = File.ReadAllText(path);
+        detail = SdcReloadTrace.FingerprintIfTriggered(path, raw);
+        data = Deserialize<Dictionary<string, T>>(raw, Path.GetFileName(path));
         completed = true;
       }
-      finally { trace.File(path, start, completed); }
+      finally { trace.File(path, start, completed, detail); }
       if (data == null) continue;
       foreach (var kvp in data)
       {
@@ -126,12 +129,15 @@ public class Yaml
       var start = Stopwatch.GetTimestamp();
       List<T> data;
       var completed = false;
+      var detail = "";
       try
       {
-        data = Deserialize<List<T>>(File.ReadAllText(path), Path.GetFileName(path));
+        var raw = File.ReadAllText(path);
+        detail = SdcReloadTrace.FingerprintIfTriggered(path, raw);
+        data = Deserialize<List<T>>(raw, Path.GetFileName(path));
         completed = true;
       }
-      finally { trace.File(path, start, completed); }
+      finally { trace.File(path, start, completed, detail); }
       if (data == null) continue;
       foreach (var item in data)
       {
@@ -155,20 +161,30 @@ public class Yaml
     var outerPath = Path.Combine(directory, fileName);
     if (!useFolder)
     {
-      if (!File.Exists(outerPath)) File.WriteAllText(outerPath, "");
+      if (!File.Exists(outerPath))
+      {
+        SdcReloadTrace.Write($"write=create-default path={SdcReloadTrace.Quote(outerPath)}");
+        File.WriteAllText(outerPath, "");
+      }
       return;
     }
     if (!File.Exists(outerPath))
     {
-      if (!File.Exists(innerPath)) File.WriteAllText(innerPath, "");
+      if (!File.Exists(innerPath))
+      {
+        SdcReloadTrace.Write($"write=create-default path={SdcReloadTrace.Quote(innerPath)}");
+        File.WriteAllText(innerPath, "");
+      }
       return;
     }
     if (File.Exists(innerPath))
     {
       Log.Warning($"Both {outerPath} and {innerPath} exist, keeping the one in the folder.");
+      SdcReloadTrace.Write($"write=delete-default path={SdcReloadTrace.Quote(outerPath)}");
       File.Delete(outerPath);
       return;
     }
+    SdcReloadTrace.Write($"write=move-default source={SdcReloadTrace.Quote(outerPath)} destination={SdcReloadTrace.Quote(innerPath)}");
     File.Move(outerPath, innerPath);
   }
 }

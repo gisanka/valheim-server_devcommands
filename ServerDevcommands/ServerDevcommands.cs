@@ -66,9 +66,9 @@ public class ServerDevcommands : BaseUnityPlugin
   private void SetupWatcher()
   {
     FileSystemWatcher watcher = new(Path.GetDirectoryName(Config.ConfigFilePath), Path.GetFileName(Config.ConfigFilePath));
-    watcher.Changed += ReadConfigValues;
-    watcher.Created += ReadConfigValues;
-    watcher.Renamed += ReadConfigValues;
+    watcher.Changed += (sender, e) => SdcReloadTrace.RunEvent(sender, e, () => ReadConfigValues(sender, e));
+    watcher.Created += (sender, e) => SdcReloadTrace.RunEvent(sender, e, () => ReadConfigValues(sender, e));
+    watcher.Renamed += (sender, e) => SdcReloadTrace.RunEvent(sender, e, () => ReadConfigValues(sender, e));
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = SdcReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, "SDC.Config.Reload");
     watcher.EnableRaisingEvents = true;
