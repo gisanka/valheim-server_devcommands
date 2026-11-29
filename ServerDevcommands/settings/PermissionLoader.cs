@@ -102,13 +102,15 @@ public class PermissionLoader
 
   public static void ToFile()
   {
+    SdcReloadTrace.Write($"write=permissions path={SdcReloadTrace.Quote(FilePath)}");
     File.WriteAllText(FilePath, PermissionYaml.SerializeEntries(Data.Entries));
   }
 
   public static void FromFile()
   {
-    if (Helper.IsClient()) return;
-    if (SkipReload) return;
+    using var trace = SdcReloadTrace.Begin("SDC.PermissionLoader.FromFile", $"path={SdcReloadTrace.Quote(FilePath)}");
+    if (Helper.IsClient()) { trace.Complete("skip-client"); return; }
+    if (SkipReload) { trace.Complete("skip-self-write"); return; }
     string value = File.ReadAllText(FilePath);
     var list = PermissionYaml.DeserializeEntries(value);
     var loadedData = new PermissionData(list);
@@ -117,6 +119,7 @@ public class PermissionLoader
     Data = loadedData;
     SendChangedPermissions(changedKeys, updateAllPlayers);
     Log.Info($"Reloading {Data.Count} permission data.");
+    trace.Complete($"changedKeys={changedKeys.Count}");
   }
   public static void SetupWatcher()
   {

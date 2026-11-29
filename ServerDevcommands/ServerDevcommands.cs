@@ -70,15 +70,16 @@ public class ServerDevcommands : BaseUnityPlugin
     watcher.Created += ReadConfigValues;
     watcher.Renamed += ReadConfigValues;
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = SdcReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, "SDC.Config.Reload");
     watcher.EnableRaisingEvents = true;
   }
 
   private void ReadConfigValues(object sender, FileSystemEventArgs e)
   {
-    if (!File.Exists(Config.ConfigFilePath)) return;
+    if (!File.Exists(Config.ConfigFilePath)) { SdcReloadTrace.Write("decision=skip reason=missing-config"); return; }
     try
     {
+      SdcReloadTrace.Write($"decision=reload-config path={SdcReloadTrace.Quote(Config.ConfigFilePath)}");
       Config.Reload();
     }
     catch

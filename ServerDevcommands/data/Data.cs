@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Diagnostics;
 using System.IO;
 using Service;
 using System.Linq;
@@ -32,7 +33,7 @@ public class Yaml
     watcher.Renamed += (s, e) => action();
     watcher.Deleted += (s, e) => action();
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = SdcReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, SdcReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
   }
   public static IDeserializer Deserializer() => new DeserializerBuilder().WithNamingConvention(CamelCaseNamingConvention.Instance).Build();
@@ -90,10 +91,19 @@ public class Yaml
 
   public static void LoadDictFromDirectory<T>(string directory, string pattern, string folder, Action<string, string, T> action)
   {
+    using var trace = SdcReloadTrace.Begin("SDC.Yaml.LoadDictFromDirectory", $"type={typeof(T).FullName} assembly={typeof(T).Assembly.GetName().Name} root={SdcReloadTrace.Quote(directory)} pattern={pattern} folder={folder}");
     foreach (var path in GetPaths(directory, pattern, folder))
     {
       var file = GetRelativePath(directory, path);
-      var data = Deserialize<Dictionary<string, T>>(File.ReadAllText(path), Path.GetFileName(path));
+      var start = Stopwatch.GetTimestamp();
+      Dictionary<string, T> data;
+      var completed = false;
+      try
+      {
+        data = Deserialize<Dictionary<string, T>>(File.ReadAllText(path), Path.GetFileName(path));
+        completed = true;
+      }
+      finally { trace.File(path, start, completed); }
       if (data == null) continue;
       foreach (var kvp in data)
       {
@@ -101,6 +111,7 @@ public class Yaml
         action(file, kvp.Key, kvp.Value);
       }
     }
+    trace.Complete();
   }
 
   public static void LoadListsFromDirectory<T>(string directory, string pattern, Action<string, T> action) where T : new() =>
@@ -108,10 +119,19 @@ public class Yaml
 
   public static void LoadListsFromDirectory<T>(string directory, string pattern, string folder, Action<string, T> action) where T : new()
   {
+    using var trace = SdcReloadTrace.Begin("SDC.Yaml.LoadListsFromDirectory", $"type={typeof(T).FullName} assembly={typeof(T).Assembly.GetName().Name} root={SdcReloadTrace.Quote(directory)} pattern={pattern} folder={folder}");
     foreach (var path in GetPaths(directory, pattern, folder))
     {
       var file = GetRelativePath(directory, path);
-      var data = Deserialize<List<T>>(File.ReadAllText(path), Path.GetFileName(path));
+      var start = Stopwatch.GetTimestamp();
+      List<T> data;
+      var completed = false;
+      try
+      {
+        data = Deserialize<List<T>>(File.ReadAllText(path), Path.GetFileName(path));
+        completed = true;
+      }
+      finally { trace.File(path, start, completed); }
       if (data == null) continue;
       foreach (var item in data)
       {
@@ -119,6 +139,7 @@ public class Yaml
         action(file, item);
       }
     }
+    trace.Complete();
   }
 
   ///<summary>True if the relative path is the default file, at the config root or directly inside the folder.</summary>
