@@ -85,26 +85,69 @@ public static class TerminalUtils
 [HarmonyPatch(typeof(Terminal), nameof(Terminal.TryRunCommand))]
 public class TryRunCommand
 {
-  static bool Prefix(Terminal __instance, ref string text)
-  {
-    if (TerminalUtils.IsBlockedHelp(text)) return false;
-    if (!Settings.ImprovedChat && __instance == Chat.instance) return true;
-    RemoveWhitespacedFromHistory(__instance);
-    // Some commands (like alias or bind) are expected to be executed as they are.
-    if (TerminalUtils.SkipProcessing(text)) return true;
+  static bool Prefix(Terminal __instance, ref string text) => Dispatch(__instance, ref text, false, null);
 
-    if (TerminalUtils.TryResolveInputPlaceholders(__instance, text))
+  internal static void RunProgrammatic(string text, Action<Exception>? onError)
+  {
+    try
+    {
+      if (!Console.instance) throw new InvalidOperationException("The console is not available.");
+      // shortcut: bypasses other TryRunCommand patches, revisit if callers need those hooks.
+      Dispatch(Console.instance, ref text, true, onError);
+    }
+    catch (Exception e) when (onError != null)
+    {
+      onError(e);
+    }
+  }
+
+  static bool Dispatch(Terminal terminal, ref string text, bool strict, Action<Exception>? onError)
+  {
+    if (TerminalUtils.IsBlockedHelp(text))
+    {
+      if (strict) throw new InvalidOperationException("The help command is disabled.");
+      return false;
+    }
+    if (!strict && !Settings.ImprovedChat && terminal == Chat.instance) return true;
+    if (!strict) RemoveWhitespacedFromHistory(terminal);
+    // Some commands (like alias or bind) are expected to be executed as they are.
+    if (TerminalUtils.SkipProcessing(text))
+    {
+      if (!strict) return true;
+      RunCommand(terminal, text, true);
+      return false;
+    }
+
+    if (strict)
+    {
+      if (CommandInputResolver.HasInput(text))
+      {
+        if (onError == null || !TextInput.instance)
+          throw new InvalidOperationException("Interactive input is not available for this command execution.");
+        CommandInputResolver.TryResolve(text, resolved => RunProgrammatic(resolved, onError));
+        return false;
+      }
+    }
+    else if (TerminalUtils.TryResolveInputPlaceholders(terminal, text))
       return false;
 
     var commands = MultiCommands.Split(text).Select(Aliasing.Plain).SelectMany(MultiCommands.Split).ToArray();
     if (commands.Length > 1)
     {
-      MultiCommands.Handle(__instance, commands);
+      if (!strict || onError != null)
+        MultiCommands.Handle(terminal, commands, onError);
+      else
+      {
+        if (commands.Any(command => command.StartsWith("wait ", StringComparison.InvariantCultureIgnoreCase)))
+          throw new InvalidOperationException("Delayed commands require an error callback.");
+        foreach (var command in commands)
+          RunProgrammatic(command, null);
+      }
       return false;
     }
     text = commands[0];
     text = CheckLogic(text);
-    RunCommand(__instance, text);
+    RunCommand(terminal, text, strict);
     return false;
   }
   static void RemoveWhitespacedFromHistory(Terminal terminal)
@@ -127,21 +170,24 @@ public class TryRunCommand
     return string.Join(" ", args);
   }
 
-  static void RunCommand(Terminal t, string text)
+  static void RunCommand(Terminal t, string text, bool strict)
   {
     var name = text.Split(' ')[0];
     if (!Terminal.commands.TryGetValue(name, out var cmd))
     {
+      if (strict) throw new InvalidOperationException($"Unknown command '{name}'.");
       t.AddString($"Unknown command '{name}'. Type 'help' to see a list of valid commands");
       return;
     }
     if (!PermissionManager.Instance.IsCommandAllowed(cmd, text, false))
     {
+      if (strict) throw new UnauthorizedAccessException($"Unauthorized to use command '{name}'.");
       t.AddString($"Unauthorized to use command '{name}'.");
       return;
     }
     if (cmd.RemoteCommand && ZNet.instance && !ZNet.instance.IsServer())
     {
+      if (strict) throw new InvalidOperationException($"Remote command '{name}' cannot report its result to the local caller.");
       t.AddString("Sending command: " + text);
       ZNet.instance.RemoteCommand(text);
       return;

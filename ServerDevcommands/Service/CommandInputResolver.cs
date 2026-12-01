@@ -37,6 +37,8 @@ public static class CommandInputResolver
     ActiveRequest = null;
   }
 
+  internal static bool HasInput(string command) => InputPattern.IsMatch(command);
+
   public static bool TryResolve(string command, Action<string> onResolved)
   {
     var matches = FindMatches(command);
